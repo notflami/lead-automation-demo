@@ -2,8 +2,10 @@ import { CHART } from "./CapacityMeter";
 
 type Day = { day: string; registrations: number; guests: number };
 
-const label = (d: string, o: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(new Date(d + "T00:00:00Z"));
+const label = (d: string, o: Intl.DateTimeFormatOptions) => {
+  const date = new Date(d + "T00:00:00Z");
+  return Number.isNaN(date.getTime()) ? "" : new Intl.DateTimeFormat("en-GB", { ...o, timeZone: "UTC" }).format(date);
+};
 
 /** Guests registered per day. Single series → no legend; hover/focus shows the exact values. */
 export function ActivityChart({ data }: { data: Day[] }) {
