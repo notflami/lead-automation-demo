@@ -52,6 +52,14 @@ function openPool(): Sql {
     idle_timeout: IDLE_SECONDS,
     max_lifetime: 60,
     connect_timeout: 10,
+    // Supabase's pooler (Supavisor, port 6543) can hang on several queries sent at once on one
+    // connection: the answers never arrive. One query at a time per connection avoids that.
+    max_pipeline: 1,
+    // Backstop: a query that gets no answer (dead connection, stuck pooler) fails after 25 s and the
+    // pool reconnects, instead of the page loading until Vercel kills it after 300 s.
+    // Longer than lock_timeout (15 s), so waiting for the booking lock still works.
+    query_timeout: 25,
+    cancel_timeout: 5,
     onnotice: () => {},
     ssl: sslFor(env.databaseUrl),
   });
