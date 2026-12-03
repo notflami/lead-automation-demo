@@ -27,14 +27,17 @@ export function formatTimeRange(start: string | null, end: string | null, locale
   return end ? `${start}–${end}${suffix}` : `${start}${suffix}`;
 }
 
-export function formatDateTime(d: Date | string, timeZone = "Europe/Berlin"): string {
+export function formatDateTime(d: Date | string | null | undefined, timeZone = "Europe/Berlin"): string {
+  const date = d == null ? null : new Date(d);
+  // A missing or broken value must never take the whole page down.
+  if (!date || Number.isNaN(date.getTime())) return "–";
   return new Intl.DateTimeFormat("en-GB", {
     day: "2-digit",
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
     timeZone,
-  }).format(new Date(d));
+  }).format(date);
 }
 
 export function splitLines(text: string): string[] {

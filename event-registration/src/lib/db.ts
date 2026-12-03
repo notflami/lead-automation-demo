@@ -20,16 +20,22 @@ export function sslFor(url: string): "require" | false | undefined {
   }
   return ["localhost", "127.0.0.1", "::1", "db", "postgres"].includes(host) ? false : "require";
 }
-const g = globalThis as unknown as { __sql?: Sql };
+const g = globalThis as unknown as { __sql?: Sql; __sqlUsedAt?: number };
 
 /**
  * Serverless hosts (Vercel) pause the function between requests. A database connection left open
- * during a pause can silently die, and the next request then waits on it instead of failing:
- * the site seems to "stop responding". So idle connections are closed after IDLE_SECONDS, and each
- * request keeps the function alive slightly longer than that (via `after`), so nothing stale survives
- * a pause. Same idea as Vercel's attachDatabasePool, which does not support this driver.
+ * during a pause can silently die, and the next request then waits on it for minutes instead of
+ * failing: the site seems to "stop responding".
+ *
+ * Two protections:
+ * 1. Idle connections are closed after IDLE_SECONDS, and each request keeps the function alive
+ *    slightly longer than that (via `after`), so normally nothing stale survives a pause.
+ * 2. If that did not work (the pause came first), the wall clock shows it: when the pool has not been
+ *    used for STALE_MS, its connections are never reused. A fresh pool is opened instead, and the old
+ *    one is closed in the background (queries still running on it may finish).
  */
 const IDLE_SECONDS = 2;
+const STALE_MS = 4000;
 
 function keepAliveUntilIdle() {
   try {
@@ -39,19 +45,29 @@ function keepAliveUntilIdle() {
   }
 }
 
+function openPool(): Sql {
+  return postgres(env.databaseUrl, {
+    max: Number(process.env.DATABASE_POOL_MAX || 5),
+    prepare: false, // compatible with transaction poolers (Supabase :6543, PgBouncer)
+    idle_timeout: IDLE_SECONDS,
+    max_lifetime: 60,
+    connect_timeout: 10,
+    onnotice: () => {},
+    ssl: sslFor(env.databaseUrl),
+  });
+}
+
 /** Shared connection pool (reused across hot reloads in development). */
 export function db(): Sql {
   keepAliveUntilIdle();
-  if (!g.__sql) {
-    g.__sql = postgres(env.databaseUrl, {
-      max: Number(process.env.DATABASE_POOL_MAX || 5),
-      prepare: false, // compatible with transaction poolers (Supabase :6543, PgBouncer)
-      idle_timeout: IDLE_SECONDS,
-      connect_timeout: 10,
-      onnotice: () => {},
-      ssl: sslFor(env.databaseUrl),
-    });
+  const now = Date.now();
+  if (g.__sql && now - (g.__sqlUsedAt ?? now) > STALE_MS) {
+    const old = g.__sql;
+    g.__sql = undefined;
+    old.end({ timeout: 30 }).catch(() => {});
   }
+  if (!g.__sql) g.__sql = openPool();
+  g.__sqlUsedAt = now;
   return g.__sql;
 }
 
